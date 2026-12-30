@@ -74,6 +74,13 @@ python3 scripts/benchmark_golden.py \
 FINAL_ADAPTER="${SFT_SAVE_DIR}"
 
 if [[ "$RUN_DPO" -eq 1 ]]; then
+  if [[ ! -f "data/dpo_train.jsonl" && -f "data/human_metadata.jsonl" ]]; then
+    echo "[Stage 2 Prep] Mining on-policy DPO pairs from data/human_metadata.jsonl..."
+    python3 scripts/build_dpo_pairs.py \
+      --metadata data/human_metadata.jsonl \
+      --on-policy-model "${FINAL_ADAPTER}" \
+      --n-samples 4
+  fi
   echo "[Stage 2] Running DPO..."
   python3 scripts/train_dpo.py --config configs/dpo_config.yaml
   FINAL_ADAPTER=$(python3 -c "import yaml; print(yaml.safe_load(open('configs/dpo_config.yaml'))['training']['final_save_dir'])")

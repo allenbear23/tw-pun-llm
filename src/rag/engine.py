@@ -213,7 +213,7 @@ def retrieve_similar_words(
 def detect_puns(
     sentence: str,
     lexicon: Optional[Sequence[str]] = None,
-    min_len: int = 2,
+    min_len: int = 3,
     max_len: int = 5,
 ) -> List[Dict[str, Any]]:
     """Detect pun candidates across short or long text via sliding window over CJK spans."""

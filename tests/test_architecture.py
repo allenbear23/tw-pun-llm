@@ -256,7 +256,8 @@ class TestPipelinesAndConfigs(unittest.TestCase):
 
         golden_path = ROOT / "data" / "golden_test.jsonl"
         self.assertTrue(golden_path.exists())
-        rows = [json.loads(l) for l in golden_path.open("r", encoding="utf-8") if l.strip()]
+        with golden_path.open("r", encoding="utf-8") as gf:
+            rows = [json.loads(l) for l in gf if l.strip()]
         self.assertEqual(len(rows), 200)
 
         preds = {

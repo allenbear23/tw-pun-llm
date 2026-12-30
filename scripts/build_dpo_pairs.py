@@ -106,16 +106,95 @@ def save_dpo_split(
     return {"total_pairs": len(pairs), "train": len(train_rows), "val": len(val_rows)}
 
 
+def build_on_policy_pairs(
+    metadata_path: Path,
+    model_path: str,
+    n_samples: int = 4,
+    max_seq_length: int = 1024,
+) -> List[Dict[str, Any]]:
+    """Mine on-policy rejected completions from Stage 1 SFT against verified human chosen jokes."""
+    import torch
+    from tqdm.auto import tqdm
+    from unsloth import FastLanguageModel
+    from unsloth.chat_templates import get_chat_template
+
+    model, tokenizer = FastLanguageModel.from_pretrained(
+        model_name=model_path,
+        max_seq_length=max_seq_length,
+        dtype=None,
+        load_in_4bit=True,
+    )
+    tokenizer = get_chat_template(tokenizer, chat_template="qwen-2.5")
+    FastLanguageModel.for_inference(model)
+
+    rows = [json.loads(l) for l in metadata_path.open("r", encoding="utf-8") if l.strip()]
+    pairs: List[Dict[str, Any]] = []
+
+    for row in tqdm(rows, desc="Mining on-policy DPO rejected samples"):
+        user_prompt = str(row.get("user_prompt", "")).strip()
+        chosen = str(row.get("assistant_output", "")).strip()
+        if not user_prompt or not chosen:
+            continue
+
+        messages = [
+            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "user", "content": user_prompt},
+        ]
+        inputs = tokenizer.apply_chat_template(
+            messages, tokenize=True, add_generation_prompt=True, return_tensors="pt"
+        ).to(model.device)
+
+        candidates = []
+        for _ in range(max(2, n_samples)):
+            with torch.no_grad():
+                out = model.generate(
+                    input_ids=inputs,
+                    max_new_tokens=220,
+                    use_cache=True,
+                    do_sample=True,
+                    temperature=0.9,
+                    top_p=0.92,
+                )
+            text = tokenizer.decode(out[0][inputs.shape[-1] :], skip_special_tokens=True).strip()
+            if text and text != chosen:
+                sc = score_single_completion(text, task_type="generate")["total"]
+                candidates.append((sc, text))
+
+        if not candidates:
+            continue
+        candidates.sort(key=lambda x: x[0])  # lowest RLVR score = hardest negative
+        rej_score, rejected = candidates[0]
+        chosen_score = _score_meta(row)
+
+        pairs.append({
+            "prompt": messages,
+            "chosen": [{"role": "assistant", "content": chosen}],
+            "rejected": [{"role": "assistant", "content": rejected}],
+            "meta": {
+                "chosen_score": chosen_score,
+                "rejected_rlvr_score": rej_score,
+                "source_platform": row.get("source_platform", ""),
+                "upvotes": row.get("upvotes"),
+            },
+        })
+    return pairs
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Build DPO train/val JSONL from human metadata.")
-    parser.add_argument("--metadata", type=Path, default=Path("data/metadata_schema.example.jsonl"))
+    parser.add_argument("--metadata", type=Path, default=Path("data/human_metadata.jsonl"))
     parser.add_argument("--train-out", type=Path, default=Path("data/dpo_train.jsonl"))
     parser.add_argument("--val-out", type=Path, default=Path("data/dpo_val.jsonl"))
     parser.add_argument("--min-gap", type=float, default=5.0)
+    parser.add_argument("--on-policy-model", type=str, default=None, help="Stage 1 SFT adapter for on-policy rejected mining.")
+    parser.add_argument("--n-samples", type=int, default=4)
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
-    pairs = build_pairs_from_metadata(args.metadata, min_score_gap=args.min_gap)
+    if args.on_policy_model:
+        pairs = build_on_policy_pairs(args.metadata, args.on_policy_model, n_samples=args.n_samples)
+    else:
+        pairs = build_pairs_from_metadata(args.metadata, min_score_gap=args.min_gap)
     stats = save_dpo_split(pairs, args.train_out, args.val_out, seed=args.seed)
     print(json.dumps(stats, ensure_ascii=False, indent=2))
 
