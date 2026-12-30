@@ -58,13 +58,13 @@ def format_reward_fn(
                 rewards.append(-1.0)
         else:
             lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-            ok = (
-                len(lines) >= 2
-                and lines[0].startswith("讀音拆解：")
-                and ("->" in lines[0] or "→" in lines[0])
-                and lines[1].startswith("笑話：")
-            )
-            rewards.append(1.0 if ok else -1.0)
+            has_core = bool(lines and lines[0].startswith(("讀音拆解：", "諧音核心：")) and ("->" in lines[0] or "→" in lines[0]))
+            has_joke = any(ln.startswith(("笑話：", "笑話:")) for ln in lines[1:])
+            has_setup = any(ln.startswith(("鋪陳設計：", "鋪陳設計:")) for ln in lines[1:])
+            if has_core and has_joke:
+                rewards.append(1.0 if (lines[0].startswith("讀音拆解：") or has_setup) else 0.7)
+            else:
+                rewards.append(-1.0)
     return rewards
 
 
@@ -127,6 +127,15 @@ def phonetic_accuracy_reward_fn(
     return rewards
 
 
+def _extract_joke_body(txt: str) -> str:
+    lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+    for i, ln in enumerate(lines):
+        if ln.startswith(("笑話：", "笑話:")):
+            joined = "\n".join(lines[i:])
+            return re.sub(r"^笑話[：:]\s*", "", joined).strip()
+    return ""
+
+
 def non_leak_reward_fn(
     completions: Sequence[Any],
     task_type: Optional[Sequence[str]] = None,
@@ -140,8 +149,7 @@ def non_leak_reward_fn(
         if t == "detect":
             rewards.append(0.0)
             continue
-        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-        joke = "\n".join(lines[1:]) if len(lines) >= 2 else ""
+        joke = _extract_joke_body(txt)
         if not joke:
             rewards.append(-0.5)
         elif LEAK_END_RE.search(joke):
@@ -157,7 +165,7 @@ def style_length_reward_fn(
     max_chars: Optional[Sequence[Optional[int]]] = None,
     **kwargs: Any,
 ) -> List[float]:
-    """Reward concise, natural joke length (10-70 chars or within explicit `max_chars`)."""
+    """Reward natural joke length (12-160 chars for Q&A/dialogue/story, or within `max_chars`)."""
     rewards: List[float] = []
     for idx, comp in enumerate(completions):
         txt = _extract_text(comp)
@@ -165,13 +173,12 @@ def style_length_reward_fn(
         if t == "detect":
             rewards.append(0.0)
             continue
-        lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
-        joke = re.sub(r"^笑話[：:]\s*", "", "\n".join(lines[1:])) if len(lines) >= 2 else ""
-        limit = max_chars[idx] if max_chars and idx < len(max_chars) and max_chars[idx] else 75
+        joke = _extract_joke_body(txt)
+        limit = max_chars[idx] if max_chars and idx < len(max_chars) and max_chars[idx] else 160
         n = len(joke)
-        if 8 <= n <= limit:
+        if 12 <= n <= limit:
             rewards.append(0.5)
-        elif n < 8:
+        elif n < 12:
             rewards.append(-0.5)
         else:
             rewards.append(-0.25)

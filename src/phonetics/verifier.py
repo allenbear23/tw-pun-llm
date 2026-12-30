@@ -96,9 +96,9 @@ class PhoneticVerifier:
         }
 
     def verify_generation(self, response_text: str) -> Dict[str, Any]:
-        """Validate CoT format and tri-lingual phonetic grounding of a generated pun."""
+        """Validate 2-line or 3-line Comedy CoT format and tri-lingual phonetic grounding."""
         lines = [ln.strip() for ln in response_text.strip().splitlines() if ln.strip()]
-        has_cot = bool(lines and lines[0].startswith("讀音拆解"))
+        has_cot = bool(lines and lines[0].startswith(("讀音拆解", "諧音核心")))
         has_joke = any(ln.startswith(("笑話：", "笑話:")) for ln in lines[1:])
 
         if not (has_cot and has_joke):
@@ -114,7 +114,7 @@ class PhoneticVerifier:
 
         line1 = lines[0]
         parts = re.split(r"->|→", line1, maxsplit=1)
-        stop_words = {"讀音拆解", "同音", "近音", "替換詞", "同音替換詞", "台語", "國語", "拼音"}
+        stop_words = {"讀音拆解", "諧音核心", "同音", "近音", "替換詞", "同音替換詞", "台語", "國語", "拼音"}
 
         def _extract_terms(seg: str) -> List[str]:
             # Extract CJK spans AND mixed CJK+English tokens (strip parenthesized pinyin/TL first)

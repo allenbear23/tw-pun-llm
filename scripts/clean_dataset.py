@@ -373,7 +373,7 @@ def _is_gen_self_identical(line1: str) -> bool:
     parts = re.split(r"->|→", line1, maxsplit=1)
     if len(parts) != 2:
         return False
-    lw = re.sub(r"^讀音拆解[：:]\s*", "", parts[0].strip())
+    lw = re.sub(r"^(?:讀音拆解|諧音核心)[：:]\s*", "", parts[0].strip())
     lw = re.sub(r"[（(].*?[）)]", "", lw).strip()
     rw = re.sub(r"^(?:同音／近音替換詞|同音替換詞|近音替換詞|替換詞)[：:]\s*", "", parts[1].strip())
     rw = re.sub(r"[（(].*?[）)]", "", rw).strip()
@@ -467,15 +467,22 @@ def normalize_generate(user_text: str, asst_text: str) -> Optional[Tuple[str, st
             return None
         u = f"用「{topic}」為主題生成一個諧音梗。"
 
-    # Normalize assistant CoT line 1 to `讀音拆解：... -> 同音／近音替換詞：...`
+    # Normalize assistant CoT (supports both 2-line legacy CoT and 3-line Comedy CoT)
     lines = [ln.strip() for ln in asst_text.strip().splitlines() if ln.strip()]
     if len(lines) < 2:
         return None
 
     line1 = lines[0]
-    joke_lines = "\n".join(lines[1:])
+    setup_line = ""
+    rest = lines[1:]
+    if rest and rest[0].startswith(("鋪陳設計：", "鋪陳設計:")):
+        setup_line = rest[0]
+        rest = rest[1:]
+    if not rest:
+        return None
+    joke_lines = "\n".join(rest)
 
-    if "->" not in line1:
+    if "->" not in line1 and "→" not in line1:
         # Convert `讀音拆解：X；同音替換詞：Y` or `讀音拆解：X，同音替換詞：Y`
         m_cot = re.match(
             r"^讀音拆解[：:]\s*(.+?)[；;，,]\s*(?:同音／近音替換詞|同音替換詞|近音替換詞|同音替換|替換詞)[：:]\s*(.+?)[。.]?$",
@@ -496,7 +503,7 @@ def normalize_generate(user_text: str, asst_text: str) -> Optional[Tuple[str, st
     if not (joke_lines.startswith("笑話：") or joke_lines.startswith("笑話:")):
         joke_lines = "笑話：" + joke_lines
 
-    new_asst = f"{line1}\n{joke_lines}"
+    new_asst = f"{line1}\n{setup_line}\n{joke_lines}" if setup_line else f"{line1}\n{joke_lines}"
     return u, new_asst, topic
 
 

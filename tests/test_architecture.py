@@ -274,6 +274,27 @@ class TestPipelinesAndConfigs(unittest.TestCase):
             self.assertIn("FROM ./tw-pun-q4_k_m.gguf", content)
             self.assertIn("繁體中文諧音梗專家", content)
 
+    def test_three_line_comedy_cot(self) -> None:
+        from scripts.clean_dataset import normalize_generate
+        from src.phonetics.verifier import verify_generation_output
+
+        comedy = (
+            "諧音核心：擺久蛤蜊(bai jiu ge li) -> 白酒蛤蜊(bai jiu ge li)\n"
+            "鋪陳設計：以海鮮保存問題製造預期，再用料理名稱諧音反轉\n"
+            "笑話：蛤蜊放很久會變成什麼？白酒蛤蜊。"
+        )
+        ev = verify_generation_output(comedy)
+        self.assertTrue(ev["format_valid"])
+        self.assertTrue(ev["phonetic_valid"])
+        self.assertEqual(format_reward_fn([comedy], task_type=["generate"]), [1.0])
+        self.assertEqual(non_leak_reward_fn([comedy], task_type=["generate"]), [0.5])
+
+        res = normalize_generate("用「蛤蜊」為主題生成一個諧音梗。", comedy)
+        self.assertIsNotNone(res)
+        assert res is not None
+        self.assertIn("鋪陳設計：", res[1])
+        self.assertIn("笑話：蛤蜊放很久", res[1])
+
 
 if __name__ == "__main__":
     unittest.main()
