@@ -39,13 +39,14 @@ tw-pun-llm/
 │   └── eval_predictions.py         # 偵測 F1 / pun_phrase EM 與生成發音通過率評測
 ├── tests/test_architecture.py      # 全模組單元測試
 ├── data/
-│   ├── pun_dataset.jsonl           # v3.1 純笑話精選總集（16,022 筆：pos 6,909 / neg 6,909 / 純笑話 gen 2,204）
-│   ├── train.jsonl                 # 嚴格分層訓練集（14,420 筆，90%）
-│   ├── val.jsonl                   # 嚴格分層驗證集（1,602 筆，10%）
-│   ├── dpo_rejected_bland_pool.jsonl # 分流出的平淡招牌描述／碎片池（3,724 筆，供 Stage 2 DPO 對照）
+│   ├── pun_dataset.jsonl           # v4 平衡純喜劇總集（17,827 筆：pos 6,909 / neg 6,909 / 純喜劇 gen 4,009）
+│   ├── train.jsonl                 # 嚴格分層訓練集（16,044 筆，90%，句長與店名硬負例 1:1 對齊）
+│   ├── val.jsonl                   # 嚴格分層驗證集（1,783 筆，10%）
+│   ├── comedy_dpo_meta.jsonl       # 純喜劇笑話來源與 DPO 元資料（2,500 筆）
+│   ├── dpo_rejected_bland_pool.jsonl # 分流出的平淡招牌描述／碎片池（3,294 筆，供 Stage 2 DPO 對照）
 │   ├── golden_test.jsonl           # 永久保留跨版本分層評測集（200 題，不參與訓練）
-│   ├── human_metadata.jsonl        # Stage 2 DPO 真人來源與讚數輔助檔（786 筆）
-│   ├── grpo_prompts.jsonl          # Stage 3 GRPO / RLVR 題庫（14,420 筆）
+│   ├── human_metadata.jsonl        # Stage 2 DPO 社群讚數輔助檔（786 筆）
+│   ├── grpo_prompts.jsonl          # Stage 3 GRPO / RLVR 題庫（16,044 筆）
 │   ├── lexicon_tw.json             # 台灣常用標準詞庫（5,174 詞）
 │   └── metadata_schema.example.jsonl
 ├── pun_detector.py                 # 相容舊版入口（轉接 src.phonetics 與 src.rag）
