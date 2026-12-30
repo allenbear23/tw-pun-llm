@@ -32,7 +32,7 @@ data:
 training:
   output_dir: outputs/sft-7b-t4-lora
   final_save_dir: outputs/sft-7b-t4-lora-final
-  num_train_epochs: 3
+  num_train_epochs: 2
   per_device_train_batch_size: 2
   per_device_eval_batch_size: 2
   gradient_accumulation_steps: 4
@@ -43,10 +43,11 @@ training:
   weight_decay: 0.01
   logging_steps: 20
   eval_strategy: steps
-  eval_steps: 150
+  eval_steps: 100
   save_strategy: steps
-  save_steps: 150
+  save_steps: 100
   save_total_limit: 2
   load_best_model_at_end: true
   metric_for_best_model: eval_loss
+  early_stopping_patience: 3
   seed: 3407

@@ -89,6 +89,13 @@ def audit(dataset_path: Path, train_path: Path | None, val_path: Path | None) ->
     pos_missing_pun = sum(
         1 for _, u, obj in pos if obj.get("pun_phrase") and obj["pun_phrase"] not in u
     )
+    pos_self_identical = sum(
+        1
+        for _, _, obj in pos
+        if obj.get("pun_phrase")
+        and obj.get("original_phrase")
+        and str(obj["pun_phrase"]).strip().lower() == str(obj["original_phrase"]).strip().lower()
+    )
     pm_no_symbol = sum(
         1
         for _, _, obj in pos
@@ -101,6 +108,7 @@ def audit(dataset_path: Path, train_path: Path | None, val_path: Path | None) ->
     print(f"  Leading 'XXX：' prefix leak : {pos_prefix} (vs detect_neg: {neg_prefix})")
     print(f"  Explicit hint/rewrite leak  : {pos_explicit}")
     print(f"  pun_phrase not in user text : {pos_missing_pun}")
+    print(f"  pun == original (self-id)   : {pos_self_identical}")
     print(f"  phonetic_match no symbols   : {pm_no_symbol} (zhuyin={pm_zhuyin}, latin={pm_latin})")
 
     # Foreign / pure-English checks

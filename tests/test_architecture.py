@@ -134,6 +134,25 @@ class TestRewardsAndInference(unittest.TestCase):
         self.assertIn("蛋定人生", res["best"]["output"])
         self.assertIn("風格為「招牌店名」", res["prompt"])
 
+    def test_self_identity_fp_guard(self) -> None:
+        # Simulate v1 false positive: model claims 牛肉麵店 is homophone with 牛肉麵店
+        hallucinated = json.dumps({
+            "is_pun": True,
+            "pun_phrase": "牛肉麵店",
+            "original_phrase": "牛肉麵店",
+            "phonetic_match": "niu rou mian dian ≈ niu rou mian dian",
+            "explanation": "牛肉麵店與牛肉麵店同音。",
+        }, ensure_ascii=False)
+        pipe = PunInferencePipeline(generate_fn=lambda s, u, t, m: hallucinated)
+        out = pipe.detect("這間牛肉麵店開在捷運站旁邊。", use_rag=False)
+        self.assertTrue(out["self_identity_filtered"])
+        self.assertFalse(out["result"]["is_pun"])
+        self.assertEqual(out["result"]["pun_phrase"], "")
+
+        # RLVR must heavily penalize self-identical hallucination
+        r = phonetic_accuracy_reward_fn([hallucinated], task_type=["detect_neg"])
+        self.assertEqual(r[0], -1.5)
+
     def test_schema_multi_pun_and_controllable(self) -> None:
         single = SinglePunDetection(is_pun=True, pun_phrase="蛋定", original_phrase="淡定", phonetic_match="dan ding", explanation="同音")
         multi = MultiPunDetection.from_single(single)

@@ -457,9 +457,14 @@ def clean_dataset(input_path: Path, output_path: Path, train_path: Path, val_pat
                 if a_changed:
                     stats["fixed_pos_pun_alignment"] += 1
 
-                # Final check: pun_phrase must appear in body
-                if obj.get("pun_phrase") and obj["pun_phrase"] not in body:
+                # Final check: pun_phrase must appear in body and must NOT equal original_phrase
+                pun_val = str(obj.get("pun_phrase", "")).strip()
+                orig_val = str(obj.get("original_phrase", "")).strip()
+                if pun_val and pun_val not in body:
                     stats["dropped_pos_unaligned"] += 1
+                    continue
+                if pun_val and orig_val and pun_val.lower() == orig_val.lower():
+                    stats["dropped_pos_self_identical"] += 1
                     continue
 
                 # 5. Normalize phonetic_match

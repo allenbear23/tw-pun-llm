@@ -16,6 +16,7 @@ def load_config(path: Path) -> Dict[str, Any]:
 def run_sft(cfg: Dict[str, Any], resume_from_checkpoint: str | None = None) -> None:
     import torch
     from datasets import load_dataset
+    from transformers import EarlyStoppingCallback
     from trl import SFTConfig, SFTTrainer
     from unsloth import FastLanguageModel, is_bfloat16_supported
     from unsloth.chat_templates import get_chat_template, train_on_responses_only
@@ -64,12 +65,17 @@ def run_sft(cfg: Dict[str, Any], resume_from_checkpoint: str | None = None) -> N
     train_ds = dataset["train"].map(format_batch, batched=True)
     val_ds = dataset["validation"].map(format_batch, batched=True)
 
+    callbacks = []
+    if t_cfg.get("early_stopping_patience") and t_cfg.get("load_best_model_at_end", True):
+        callbacks.append(EarlyStoppingCallback(early_stopping_patience=int(t_cfg["early_stopping_patience"])))
+
     use_bf16 = bool(is_bfloat16_supported()) if m_cfg.get("dtype") in (None, "bfloat16") else False
     trainer = SFTTrainer(
         model=model,
         tokenizer=tokenizer,
         train_dataset=train_ds,
         eval_dataset=val_ds,
+        callbacks=callbacks,
         args=SFTConfig(
             dataset_text_field="text",
             max_length=int(m_cfg["max_seq_length"]),

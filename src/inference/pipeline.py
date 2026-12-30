@@ -69,12 +69,38 @@ class PunInferencePipeline:
 
         parsed: Dict[str, Any]
         valid_json = False
+        self_identity_filtered = False
         try:
             if multi_pun:
                 obj = MultiPunDetection.from_json(json_str)
+                kept = [
+                    p
+                    for p in obj.puns
+                    if not (p.pun_phrase and p.original_phrase and p.pun_phrase.strip().lower() == p.original_phrase.strip().lower())
+                ]
+                if obj.is_pun and len(kept) < len(obj.puns):
+                    self_identity_filtered = True
+                    obj.puns = kept
+                    if not kept:
+                        obj.is_pun = False
+                        obj.summary = "未偵測到有效諧音替換（原詞與候選詞相同）。"
                 parsed = json.loads(obj.to_json())
             else:
                 obj = SinglePunDetection.from_json(json_str)
+                if (
+                    obj.is_pun
+                    and obj.pun_phrase.strip()
+                    and obj.original_phrase.strip()
+                    and obj.pun_phrase.strip().lower() == obj.original_phrase.strip().lower()
+                ):
+                    self_identity_filtered = True
+                    obj = SinglePunDetection(
+                        is_pun=False,
+                        pun_phrase="",
+                        original_phrase="",
+                        phonetic_match="",
+                        explanation="一般陳述句，未構成有效諧音替換。",
+                    )
                 parsed = json.loads(obj.to_json())
             valid_json = True
         except Exception:
@@ -89,6 +115,7 @@ class PunInferencePipeline:
         return {
             "result": parsed,
             "valid_json": valid_json,
+            "self_identity_filtered": self_identity_filtered,
             "rag_candidates": rag_hits,
             "raw_output": raw,
         }

@@ -89,6 +89,12 @@ def phonetic_accuracy_reward_fn(
                 continue
 
             pred_pun = bool(obj.get("is_pun"))
+            pred_p_raw = str(obj.get("pun_phrase", "")).strip()
+            pred_o_raw = str(obj.get("original_phrase", "")).strip()
+            if pred_pun and pred_p_raw and pred_o_raw and pred_p_raw.lower() == pred_o_raw.lower():
+                rewards.append(-1.5)
+                continue
+
             g_pun = gold_is_pun[idx] if gold_is_pun and idx < len(gold_is_pun) else None
             g_phrase = gold_pun_phrase[idx] if gold_pun_phrase and idx < len(gold_pun_phrase) else None
 

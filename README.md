@@ -35,10 +35,10 @@ tw-pun-llm/
 │   └── eval_predictions.py         # 偵測 F1 / pun_phrase EM 與生成發音通過率評測
 ├── tests/test_architecture.py      # 全模組單元測試
 ├── data/
-│   ├── pun_dataset.jsonl           # v2 清洗後總資料集（3,273 筆）
-│   ├── train.jsonl                 # 訓練集（2,946 筆，90%）
-│   ├── val.jsonl                   # 驗證集（327 筆，10%）
-│   ├── lexicon_tw.json             # 台灣常用標準詞庫（947 詞）
+│   ├── pun_dataset.jsonl           # v2 清洗後總資料集（3,242 筆）
+│   ├── train.jsonl                 # 訓練集（2,918 筆，90%）
+│   ├── val.jsonl                   # 驗證集（324 筆，10%）
+│   ├── lexicon_tw.json             # 台灣常用標準詞庫（950 詞）
 │   └── metadata_schema.example.jsonl
 ├── pun_detector.py                 # 相容舊版入口（轉接 src.phonetics 與 src.rag）
 └── train_pun_llm.ipynb             # Google Colab T4 一鍵執行 Notebook
