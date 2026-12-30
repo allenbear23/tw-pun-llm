@@ -1,0 +1,34 @@
+# Stage 2 DPO: Preference alignment from human upvote/like rankings
+stage: dpo
+model:
+  # Point to Stage 1 SFT LoRA checkpoint directory
+  base_or_adapter: outputs/sft-7b-t4-lora-final
+  max_seq_length: 1024
+  load_in_4bit: true
+  chat_template: qwen-2.5
+
+data:
+  train_file: data/dpo_train.jsonl
+  val_file: data/dpo_val.jsonl
+
+training:
+  output_dir: outputs/dpo-7b-lora
+  final_save_dir: outputs/dpo-7b-lora-final
+  num_train_epochs: 1
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 4
+  learning_rate: 5.0e-6
+  beta: 0.1
+  warmup_steps: 20
+  lr_scheduler_type: cosine
+  optim: adamw_8bit
+  logging_steps: 10
+  eval_strategy: steps
+  eval_steps: 100
+  save_strategy: steps
+  save_steps: 100
+  save_total_limit: 2
+  max_prompt_length: 384
+  max_length: 1024
+  seed: 3407

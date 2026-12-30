@@ -1,0 +1,36 @@
+# Stage 3 GRPO / RLVR: Reinforcement Learning with Verifiable Phonetic & Format Rewards
+stage: grpo
+model:
+  # Start from Stage 1 SFT or Stage 2 DPO adapter
+  base_or_adapter: outputs/dpo-7b-lora-final
+  max_seq_length: 1024
+  load_in_4bit: true
+  chat_template: qwen-2.5
+
+data:
+  prompts_file: data/grpo_prompts.jsonl  # prompt + task_type (+ optional gold fields for detect)
+
+rewards:
+  # Weights for src/rewards/rlvr_rewards.py composite verification
+  format_weight: 1.0
+  phonetic_weight: 2.0
+  non_leak_weight: 0.5
+  style_length_weight: 0.5
+
+training:
+  output_dir: outputs/grpo-7b-rlvr
+  final_save_dir: outputs/grpo-7b-rlvr-final
+  num_train_epochs: 1
+  per_device_train_batch_size: 1
+  gradient_accumulation_steps: 4
+  num_generations: 4
+  max_prompt_length: 256
+  max_completion_length: 256
+  learning_rate: 5.0e-6
+  warmup_steps: 20
+  lr_scheduler_type: cosine
+  optim: adamw_8bit
+  logging_steps: 10
+  save_steps: 100
+  save_total_limit: 2
+  seed: 3407

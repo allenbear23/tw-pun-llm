@@ -413,7 +413,8 @@ def normalize_generate(user_text: str, asst_text: str) -> Optional[Tuple[str, st
 
 
 def clean_dataset(input_path: Path, output_path: Path, train_path: Path, val_path: Path, seed: int = 42) -> Dict[str, Any]:
-    rows = [json.loads(line) for line in input_path.open("r", encoding="utf-8") if line.strip()]
+    with input_path.open("r", encoding="utf-8") as fin:
+        rows = [json.loads(line) for line in fin if line.strip()]
     stats = Counter()
     cleaned: List[Tuple[str, Dict[str, Any]]] = []
     seen_users = set()
@@ -537,7 +538,7 @@ def clean_dataset(input_path: Path, output_path: Path, train_path: Path, val_pat
     for task in ("detect_pos", "detect_neg", "generate"):
         items = by_task[task]
         rng.shuffle(items)
-        val_n = max(1, round(len(items) * 0.10))
+        val_n = max(1, round(len(items) * 0.10)) if len(items) >= 2 else 0
         val_rows.extend(items[:val_n])
         train_rows.extend(items[val_n:])
 

@@ -1,0 +1,52 @@
+# Stage 1 SFT: 7B bf16 high-rank LoRA for A100/L40S (10k - 30k+ rows)
+stage: sft
+model:
+  name: Qwen/Qwen2.5-7B-Instruct
+  max_seq_length: 1536
+  load_in_4bit: false
+  dtype: bfloat16
+  chat_template: qwen-2.5
+
+lora:
+  r: 64
+  lora_alpha: 64
+  lora_dropout: 0.05
+  target_modules:
+    - q_proj
+    - k_proj
+    - v_proj
+    - o_proj
+    - gate_proj
+    - up_proj
+    - down_proj
+  use_gradient_checkpointing: unsloth
+
+data:
+  train_file: data/train.jsonl
+  val_file: data/val.jsonl
+  packing: false
+  train_on_responses_only: true
+  instruction_part: "<|im_start|>user\n"
+  response_part: "<|im_start|>assistant\n"
+
+training:
+  output_dir: outputs/sft-7b-bf16-lora
+  final_save_dir: outputs/sft-7b-bf16-lora-final
+  num_train_epochs: 2
+  per_device_train_batch_size: 4
+  per_device_eval_batch_size: 4
+  gradient_accumulation_steps: 4
+  learning_rate: 1.0e-4
+  warmup_steps: 100
+  lr_scheduler_type: cosine
+  optim: adamw_torch_fused
+  weight_decay: 0.01
+  logging_steps: 25
+  eval_strategy: steps
+  eval_steps: 250
+  save_strategy: steps
+  save_steps: 250
+  save_total_limit: 3
+  load_best_model_at_end: true
+  metric_for_best_model: eval_loss
+  seed: 3407

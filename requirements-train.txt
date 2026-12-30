@@ -1,0 +1,8 @@
+-r requirements.txt
+unsloth
+trl>=0.15.0
+datasets>=3.0.0
+peft>=0.14.0
+accelerate>=1.0.0
+bitsandbytes>=0.45.0
+tqdm>=4.66.0
