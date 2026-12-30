@@ -232,6 +232,47 @@ class TestPipelinesAndConfigs(unittest.TestCase):
             self.assertEqual(rep["stats"].get("dropped_duplicate_user"), 1)
             self.assertGreater(rep["grpo_prompts_exported"], 0)
 
+    def test_gen_self_identical_and_neg_balancer(self) -> None:
+        from scripts.clean_dataset import _is_gen_self_identical, stratified_downsample_neg
+        import random
+
+        self.assertTrue(_is_gen_self_identical("讀音拆解：婚約(hun-iok) -> 同音／近音替換詞：婚約(hun-iok)"))
+        self.assertFalse(_is_gen_self_identical("讀音拆解：嚴肅(yan su) -> 同音／近音替換詞：鹽酥(yan su)"))
+
+        neg_rows = []
+        for i in range(40):
+            body = f"今天開會討論 API 規格第 {i} 版。" if i < 10 else (
+                f"伊昨昏轉來厝裡食飯第 {i} 次。" if i < 20 else f"這是一段超過三十五個字的台灣地方景點介紹與日常敘述句子用來測試長句抽樣編號第{i}筆。"
+            )
+            neg_rows.append({"messages": [{"role": "system", "content": "s"}, {"role": "user", "content": f"偵測這句話有沒有諧音梗：{body}"}, {"role": "assistant", "content": "{}"}]})
+        selected, buckets = stratified_downsample_neg(neg_rows, target_n=20, rng=random.Random(42))
+        self.assertEqual(len(selected), 20)
+        self.assertGreater(buckets.get("en_mixed", 0), 0)
+        self.assertGreater(buckets.get("taiwanese", 0), 0)
+
+    def test_golden_test_integrity_and_modelfile(self) -> None:
+        from scripts.benchmark_golden import score_golden_results
+        from scripts.export_gguf import write_modelfile
+
+        golden_path = ROOT / "data" / "golden_test.jsonl"
+        self.assertTrue(golden_path.exists())
+        rows = [json.loads(l) for l in golden_path.open("r", encoding="utf-8") if l.strip()]
+        self.assertEqual(len(rows), 200)
+
+        preds = {
+            r["id"]: (json.dumps(r["gold"], ensure_ascii=False) if r["task_type"] != "generate" else r["gold_reference"])
+            for r in rows
+        }
+        rep = score_golden_results(rows, preds)
+        self.assertEqual(rep["detection_overall"]["f1"], 1.0)
+        self.assertEqual(rep["generation_overall"]["format_valid_rate"], 1.0)
+
+        with tempfile.TemporaryDirectory() as td:
+            mf = write_modelfile(Path(td), "tw-pun-q4_k_m.gguf")
+            content = mf.read_text(encoding="utf-8")
+            self.assertIn("FROM ./tw-pun-q4_k_m.gguf", content)
+            self.assertIn("繁體中文諧音梗專家", content)
+
 
 if __name__ == "__main__":
     unittest.main()

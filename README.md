@@ -25,19 +25,23 @@ tw-pun-llm/
 │   ├── rewards/rlvr_rewards.py     # TRL GRPOTrainer 可驗證獎勵函數（格式、發音、防破梗、長度）
 │   └── inference/pipeline.py       # 統一推論管線（RAG 偵測 + Best-of-N 發音／RM 重排）
 ├── scripts/
-│   ├── ingest_batches.py           # 多路真人批次合庫：跨批去重、清洗、分層切分、更新詞庫與 GRPO 匯出
+│   ├── ingest_batches.py           # 多路真人批次合庫：跨批去重、智慧分層平衡、排除 golden、更新詞庫
 │   ├── build_dpo_pairs.py          # 由真人推文／讚數元資料自動建構 Stage 2 DPO 偏好對
-│   ├── train_sft.py                # Stage 1 SFT 雲端 GPU CLI 訓練腳本
+│   ├── train_sft.py                # Stage 1 SFT 雲端 GPU CLI 訓練腳本（含 EarlyStopping）
 │   ├── train_dpo.py                # Stage 2 DPO CLI 訓練腳本
 │   ├── train_grpo.py               # Stage 3 GRPO / RLVR CLI 訓練腳本
-│   ├── clean_dataset.py            # v2 清洗與標準化管線
+│   ├── run_cloud_pipeline.sh       # 雲端 GPU 一鍵全流程（自動偵測 VRAM、開訓、跑分、轉 GGUF）
+│   ├── benchmark_golden.py         # 跨版本分層評測（200 題 unseen golden_test.jsonl）
+│   ├── export_gguf.py              # 匯出 GGUF 與 Ollama Modelfile
+│   ├── clean_dataset.py            # v2/v3 清洗、去自同音、分層平衡與標準化管線
 │   ├── audit_dataset.py            # 資料集品質與洩漏稽核
 │   └── eval_predictions.py         # 偵測 F1 / pun_phrase EM 與生成發音通過率評測
 ├── tests/test_architecture.py      # 全模組單元測試
 ├── data/
-│   ├── pun_dataset.jsonl           # v2 清洗後總資料集（3,242 筆）
+│   ├── pun_dataset.jsonl           # 清洗後總資料集（3,242 筆）
 │   ├── train.jsonl                 # 訓練集（2,918 筆，90%）
 │   ├── val.jsonl                   # 驗證集（324 筆，10%）
+│   ├── golden_test.jsonl           # 永久保留跨版本分層評測集（200 題，不參與訓練）
 │   ├── lexicon_tw.json             # 台灣常用標準詞庫（950 詞）
 │   └── metadata_schema.example.jsonl
 ├── pun_detector.py                 # 相容舊版入口（轉接 src.phonetics 與 src.rag）
@@ -52,28 +56,19 @@ tw-pun-llm/
 pip install -r requirements.txt
 python3 -m unittest discover -s tests -v
 python3 scripts/audit_dataset.py
+python3 scripts/benchmark_golden.py --self-check
 ```
 
-### 2. 匯入多路蒐集的新真人批次
+### 2. 匯入多路蒐集的新真人批次（含 1:1 智慧分層平衡與排除 golden）
 
 ```bash
-python3 scripts/ingest_batches.py batch_01.jsonl batch_02.jsonl --drop-unverified-gen
+python3 scripts/ingest_batches.py batch_01.jsonl batch_02.jsonl --max-neg-ratio 1.0 --golden-test data/golden_test.jsonl
 ```
 
-自動完成：與現有資料跨庫去重 → 清洗與格式統一 → 重切嚴格分層 `train.jsonl` / `val.jsonl` → 更新 `data/lexicon_tw.json` → 匯出 `data/grpo_prompts.jsonl`。
-
-### 3. 雲端 GPU 三階段 CLI 訓練
+### 3. 雲端 GPU 一鍵全流程（SFT → 跑分 → 選用 DPO / GRPO / GGUF）
 
 ```bash
 pip install -r requirements-train.txt
-
-# Stage 1: SFT（依資料量與 GPU 切換 configs/sft_7b_t4.yaml | sft_7b_bf16.yaml | sft_14b_32b.yaml）
-python3 scripts/train_sft.py --config configs/sft_7b_bf16.yaml
-
-# Stage 2: DPO（由真人推文／讚數元資料建構偏好對並對齊好笑度）
-python3 scripts/build_dpo_pairs.py --metadata data/human_metadata.jsonl
-python3 scripts/train_dpo.py --config configs/dpo_config.yaml
-
-# Stage 3: GRPO / RLVR（三語可驗證語音獎勵強化學習）
-python3 scripts/train_grpo.py --config configs/grpo_rlvr_config.yaml
+bash scripts/run_cloud_pipeline.sh --export-gguf
+# 完整三階段：bash scripts/run_cloud_pipeline.sh --run-dpo --run-grpo --export-gguf
 ```

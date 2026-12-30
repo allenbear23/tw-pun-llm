@@ -363,6 +363,88 @@ def normalize_phonetic_match(obj: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]
     return obj, (pm != orig_pm)
 
 
+GEN_JOKE_LEAK_RE = re.compile(r"([a-z]{2,}[1-4]\b|近音|同音|諧音|台語唸|原詞為)")
+NEG_EN_RE = re.compile(r"[A-Za-z]{2,}")
+NEG_TW_RE = re.compile(r"(台語|咱|伊|佇|予|毋|攏|啥|囡仔|食|轉來|無|好康|拍謝|甘蝦)")
+
+
+def _is_gen_self_identical(line1: str) -> bool:
+    """Return True if CoT line1 maps a phrase to itself (e.g. `婚約(...) -> 婚約(...)`)."""
+    parts = re.split(r"->|→", line1, maxsplit=1)
+    if len(parts) != 2:
+        return False
+    lw = re.sub(r"^讀音拆解[：:]\s*", "", parts[0].strip())
+    lw = re.sub(r"[（(].*?[）)]", "", lw).strip()
+    rw = re.sub(r"^(?:同音／近音替換詞|同音替換詞|近音替換詞|替換詞)[：:]\s*", "", parts[1].strip())
+    rw = re.sub(r"[（(].*?[）)]", "", rw).strip()
+    return bool(lw and rw and lw.lower() == rw.lower())
+
+
+def stratified_downsample_neg(
+    neg_rows: List[Dict[str, Any]],
+    target_n: int,
+    rng: random.Random,
+) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
+    """Priority-stratified downsampling of detect_neg to preserve blind-spot coverage.
+
+    Priority buckets:
+      1. en_mixed  (Taiwanese daily sentences with English words)
+      2. taiwanese (Taiwanese Hokkien daily non-pun sentences)
+      3. long_text (natural paragraphs >= 35 chars)
+      4. hard_other (ordinary nouns, store names, idioms, short sentences)
+    """
+    if len(neg_rows) <= target_n:
+        return list(neg_rows), {"kept_all": len(neg_rows)}
+
+    buckets: Dict[str, List[Dict[str, Any]]] = {
+        "en_mixed": [],
+        "taiwanese": [],
+        "long_text": [],
+        "hard_other": [],
+    }
+    for r in neg_rows:
+        body = re.sub(r"^偵測這句話有沒有諧音梗[：:]\s*", "", r["messages"][1]["content"].strip())
+        if NEG_EN_RE.search(body):
+            buckets["en_mixed"].append(r)
+        elif NEG_TW_RE.search(body):
+            buckets["taiwanese"].append(r)
+        elif len(body) >= 35:
+            buckets["long_text"].append(r)
+        else:
+            buckets["hard_other"].append(r)
+
+    for b in buckets.values():
+        rng.shuffle(b)
+
+    quotas = {
+        "en_mixed": min(len(buckets["en_mixed"]), max(1, round(target_n * 0.15))),
+        "taiwanese": min(len(buckets["taiwanese"]), round(target_n * 0.25)),
+        "long_text": min(len(buckets["long_text"]), round(target_n * 0.35)),
+        "hard_other": min(len(buckets["hard_other"]), round(target_n * 0.25)),
+    }
+
+    selected: List[Dict[str, Any]] = []
+    taken: Dict[str, int] = {}
+    leftovers: List[Dict[str, Any]] = []
+
+    for name in ("en_mixed", "taiwanese", "long_text", "hard_other"):
+        q = quotas[name]
+        selected.extend(buckets[name][:q])
+        taken[name] = q
+        leftovers.extend(buckets[name][q:])
+
+    if len(selected) < target_n and leftovers:
+        rng.shuffle(leftovers)
+        need = target_n - len(selected)
+        selected.extend(leftovers[:need])
+        taken["backfill"] = min(need, len(leftovers))
+    elif len(selected) > target_n:
+        rng.shuffle(selected)
+        selected = selected[:target_n]
+
+    return selected, taken
+
+
 def normalize_generate(user_text: str, asst_text: str) -> Optional[Tuple[str, str, str]]:
     """Return (new_user, new_asst, topic) or None if row should be dropped."""
     if DROP_GEN_RE.search(user_text + "\n" + asst_text):
@@ -405,6 +487,12 @@ def normalize_generate(user_text: str, asst_text: str) -> Optional[Tuple[str, st
             body1 = re.sub(r"^讀音拆解[：:]\s*", "", line1).rstrip("。")
             line1 = f"讀音拆解：{body1} -> 同音／近音替換詞：{topic}"
 
+    # Drop self-identical CoT (A -> A) and jokes leaking pinyin/meta-explanation
+    if _is_gen_self_identical(line1):
+        return None
+    if GEN_JOKE_LEAK_RE.search(joke_lines):
+        return None
+
     if not (joke_lines.startswith("笑話：") or joke_lines.startswith("笑話:")):
         joke_lines = "笑話：" + joke_lines
 
@@ -412,12 +500,20 @@ def normalize_generate(user_text: str, asst_text: str) -> Optional[Tuple[str, st
     return u, new_asst, topic
 
 
-def clean_dataset(input_path: Path, output_path: Path, train_path: Path, val_path: Path, seed: int = 42) -> Dict[str, Any]:
+def clean_dataset(
+    input_path: Path,
+    output_path: Path,
+    train_path: Path,
+    val_path: Path,
+    seed: int = 42,
+    max_neg_ratio: Optional[float] = None,
+    exclude_users: Optional[set[str]] = None,
+) -> Dict[str, Any]:
     with input_path.open("r", encoding="utf-8") as fin:
         rows = [json.loads(line) for line in fin if line.strip()]
     stats = Counter()
     cleaned: List[Tuple[str, Dict[str, Any]]] = []
-    seen_users = set()
+    seen_users = set(exclude_users or set())
     seen_gen_topics = set()
 
     for row in rows:
@@ -513,7 +609,7 @@ def clean_dataset(input_path: Path, output_path: Path, train_path: Path, val_pat
         else:
             res = normalize_generate(user_text, asst_text)
             if res is None:
-                stats["dropped_gen_offscope"] += 1
+                stats["dropped_gen_offscope_or_self"] += 1
                 continue
             new_user, new_asst, topic = res
             user_key = re.sub(r"\s+", "", new_user)
@@ -532,11 +628,20 @@ def clean_dataset(input_path: Path, output_path: Path, train_path: Path, val_pat
             }
             cleaned.append(("generate", new_row))
 
-    # Stratified 90/10 split
+    # Group by task and optionally downsample detect_neg with stratified priority
     rng = random.Random(seed)
     by_task: Dict[str, List[Dict[str, Any]]] = defaultdict(list)
     for task, r in cleaned:
         by_task[task].append(r)
+
+    neg_sampling_info: Dict[str, int] = {}
+    if max_neg_ratio is not None and by_task["detect_pos"]:
+        target_neg = max(1, round(len(by_task["detect_pos"]) * max_neg_ratio))
+        if len(by_task["detect_neg"]) > target_neg:
+            stats["downsampled_neg_excess"] = len(by_task["detect_neg"]) - target_neg
+            by_task["detect_neg"], neg_sampling_info = stratified_downsample_neg(
+                by_task["detect_neg"], target_neg, rng
+            )
 
     train_rows: List[Dict[str, Any]] = []
     val_rows: List[Dict[str, Any]] = []
@@ -564,6 +669,7 @@ def clean_dataset(input_path: Path, output_path: Path, train_path: Path, val_pat
         "train_total": len(train_rows),
         "val_total": len(val_rows),
         "task_counts": {k: len(v) for k, v in by_task.items()},
+        "neg_sampling_buckets": neg_sampling_info,
         "stats": dict(stats),
     }
     return summary
@@ -575,10 +681,18 @@ def main() -> None:
     parser.add_argument("--output", type=Path, default=Path("data/pun_dataset.jsonl"))
     parser.add_argument("--train", type=Path, default=Path("data/train.jsonl"))
     parser.add_argument("--val", type=Path, default=Path("data/val.jsonl"))
+    parser.add_argument("--max-neg-ratio", type=float, default=None, help="Max detect_neg/detect_pos ratio (e.g. 1.0).")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
 
-    summary = clean_dataset(args.input, args.output, args.train, args.val, args.seed)
+    summary = clean_dataset(
+        args.input,
+        args.output,
+        args.train,
+        args.val,
+        seed=args.seed,
+        max_neg_ratio=args.max_neg_ratio,
+    )
     print(json.dumps(summary, ensure_ascii=False, indent=2))
 
 

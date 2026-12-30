@@ -55,6 +55,22 @@ def export_grpo_prompts(train_path: Path, grpo_out: Path) -> int:
     return count
 
 
+def _load_golden_users(golden_path: Path | None) -> set[str]:
+    if not golden_path or not golden_path.exists():
+        return set()
+    import re
+    out = set()
+    with golden_path.open("r", encoding="utf-8") as f:
+        for line in f:
+            if not line.strip():
+                continue
+            row = json.loads(line)
+            u = row.get("user") or row.get("messages", [{}, {}])[1].get("content", "")
+            if u:
+                out.add(re.sub(r"\s+", "", u))
+    return out
+
+
 def ingest(
     base_dataset: Path,
     incoming_files: List[Path],
@@ -63,14 +79,17 @@ def ingest(
     val_out: Path,
     lexicon_out: Path,
     grpo_out: Path | None = None,
+    golden_test: Path | None = None,
+    max_neg_ratio: float | None = 1.0,
     drop_unverified_gen: bool = False,
     seed: int = 42,
 ) -> Dict[str, Any]:
-    """Merge, clean, optionally phonetically filter, split, and refresh lexicon."""
+    """Merge, clean, balance detect_neg, exclude golden_test, split, and refresh lexicon."""
     verifier = PhoneticVerifier()
     merged_rows: List[str] = []
     files_read: List[str] = []
     dropped_unverified = 0
+    golden_users = _load_golden_users(golden_test)
 
     for src in [base_dataset, *incoming_files]:
         if not src.exists():
@@ -99,7 +118,15 @@ def ingest(
         tmp.write("\n".join(merged_rows) + "\n")
 
     try:
-        summary = clean_dataset(tmp_path, output_dataset, train_out, val_out, seed=seed)
+        summary = clean_dataset(
+            tmp_path,
+            output_dataset,
+            train_out,
+            val_out,
+            seed=seed,
+            max_neg_ratio=max_neg_ratio,
+            exclude_users=golden_users,
+        )
     finally:
         tmp_path.unlink(missing_ok=True)
 
@@ -107,6 +134,7 @@ def ingest(
     grpo_count = export_grpo_prompts(train_out, grpo_out) if grpo_out else 0
 
     summary["files_read"] = files_read
+    summary["golden_excluded_keys"] = len(golden_users)
     summary["dropped_unverified_gen_incoming"] = dropped_unverified
     summary["lexicon_terms"] = lex_count
     summary["grpo_prompts_exported"] = grpo_count
@@ -122,6 +150,8 @@ def main() -> None:
     parser.add_argument("--val", type=Path, default=Path("data/val.jsonl"))
     parser.add_argument("--lexicon", type=Path, default=Path("data/lexicon_tw.json"))
     parser.add_argument("--grpo-out", type=Path, default=Path("data/grpo_prompts.jsonl"))
+    parser.add_argument("--golden-test", type=Path, default=Path("data/golden_test.jsonl"))
+    parser.add_argument("--max-neg-ratio", type=float, default=1.0, help="Cap detect_neg / detect_pos ratio (default 1.0).")
     parser.add_argument("--drop-unverified-gen", action="store_true")
     parser.add_argument("--seed", type=int, default=42)
     args = parser.parse_args()
@@ -134,6 +164,8 @@ def main() -> None:
         val_out=args.val,
         lexicon_out=args.lexicon,
         grpo_out=args.grpo_out,
+        golden_test=args.golden_test,
+        max_neg_ratio=args.max_neg_ratio,
         drop_unverified_gen=args.drop_unverified_gen,
         seed=args.seed,
     )
