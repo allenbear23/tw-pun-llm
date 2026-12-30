@@ -116,6 +116,17 @@ def phonetic_accuracy_reward_fn(
                 else:
                     rewards.append(-1.5)
         else:
+            lines = [ln.strip() for ln in txt.splitlines() if ln.strip()]
+            if lines:
+                parts = re.split(r"->|→", lines[0], maxsplit=1)
+                if len(parts) == 2:
+                    lw = re.sub(r"^(?:讀音拆解|諧音核心)[：:]\s*", "", parts[0].strip())
+                    lw = re.sub(r"[（(].*?[）)]", "", lw).strip()
+                    rw = re.sub(r"^(?:同音／近音替換詞|同音替換詞|近音替換詞|替換詞)[：:]\s*", "", parts[1].strip())
+                    rw = re.sub(r"[（(].*?[）)]", "", rw).strip()
+                    if lw and rw and lw.lower() == rw.lower():
+                        rewards.append(-2.0)
+                        continue
             ev = _VERIFIER.verify_generation(txt)
             if not ev["format_valid"]:
                 rewards.append(-1.0)

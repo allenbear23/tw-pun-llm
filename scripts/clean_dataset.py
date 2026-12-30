@@ -366,6 +366,16 @@ def normalize_phonetic_match(obj: Dict[str, Any]) -> Tuple[Dict[str, Any], bool]
 GEN_JOKE_LEAK_RE = re.compile(r"([a-z]{2,}[1-4]\b|近音|同音|諧音|台語唸|原詞為)")
 NEG_EN_RE = re.compile(r"[A-Za-z]{2,}")
 NEG_TW_RE = re.compile(r"(台語|咱|伊|佇|予|毋|攏|啥|囡仔|食|轉來|無|好康|拍謝|甘蝦)")
+NEG_SHOP_RE = re.compile(r"(店|門市|餐廳|咖啡|茶|館|攤|夜市|建案|旅店|民宿|藥局|食堂|工廠|農場|公園|醫院|莊園)")
+
+
+def _length_bucket(body: str) -> str:
+    n = len(body)
+    if n < 15:
+        return "<15"
+    if n < 30:
+        return "15-29"
+    return ">=30"
 
 
 def _is_gen_self_identical(line1: str) -> bool:
@@ -384,65 +394,102 @@ def stratified_downsample_neg(
     neg_rows: List[Dict[str, Any]],
     target_n: int,
     rng: random.Random,
+    pos_rows: Optional[List[Dict[str, Any]]] = None,
 ) -> Tuple[List[Dict[str, Any]], Dict[str, int]]:
-    """Priority-stratified downsampling of detect_neg to preserve blind-spot coverage.
+    """Length-matched, hard-negative-priority downsampling of detect_neg.
 
-    Priority buckets:
-      1. en_mixed  (Taiwanese daily sentences with English words)
-      2. taiwanese (Taiwanese Hokkien daily non-pun sentences)
-      3. long_text (natural paragraphs >= 35 chars)
-      4. hard_other (ordinary nouns, store names, idioms, short sentences)
+    Matches `<15`, `15-29`, and `>=30` char proportions to `pos_rows` to eliminate
+    length-shortcut bias, while prioritizing `en_mixed`, `taiwanese`, and `shop_noun`
+    hard negatives inside every length bucket.
     """
     if len(neg_rows) <= target_n:
         return list(neg_rows), {"kept_all": len(neg_rows)}
 
-    buckets: Dict[str, List[Dict[str, Any]]] = {
-        "en_mixed": [],
-        "taiwanese": [],
-        "long_text": [],
-        "hard_other": [],
+    # Target per-length quotas derived from pos_rows (or balanced fallback)
+    if pos_rows:
+        pos_len_cnt = Counter(
+            _length_bucket(re.sub(r"^偵測這句話有沒有諧音梗[：:]\s*", "", r["messages"][1]["content"].strip()))
+            for r in pos_rows
+        )
+        pos_total = max(len(pos_rows), 1)
+        len_targets = {
+            b: round(target_n * pos_len_cnt[b] / pos_total)
+            for b in ("<15", "15-29", ">=30")
+        }
+        # Adjust rounding diff on largest bucket
+        diff = target_n - sum(len_targets.values())
+        len_targets["15-29"] += diff
+    else:
+        len_targets = {
+            "<15": round(target_n * 0.20),
+            "15-29": round(target_n * 0.45),
+            ">=30": target_n - round(target_n * 0.20) - round(target_n * 0.45),
+        }
+
+    # Partition neg_rows by length bucket, then by hard-negative priority inside each bucket
+    by_len: Dict[str, Dict[str, List[Dict[str, Any]]]] = {
+        b: {"en_mixed": [], "shop_noun": [], "taiwanese": [], "other": []}
+        for b in ("<15", "15-29", ">=30")
     }
     for r in neg_rows:
         body = re.sub(r"^偵測這句話有沒有諧音梗[：:]\s*", "", r["messages"][1]["content"].strip())
+        lb = _length_bucket(body)
         if NEG_EN_RE.search(body):
-            buckets["en_mixed"].append(r)
+            by_len[lb]["en_mixed"].append(r)
+        elif NEG_SHOP_RE.search(body):
+            by_len[lb]["shop_noun"].append(r)
         elif NEG_TW_RE.search(body):
-            buckets["taiwanese"].append(r)
-        elif len(body) >= 35:
-            buckets["long_text"].append(r)
+            by_len[lb]["taiwanese"].append(r)
         else:
-            buckets["hard_other"].append(r)
-
-    for b in buckets.values():
-        rng.shuffle(b)
-
-    quotas = {
-        "en_mixed": min(len(buckets["en_mixed"]), max(1, round(target_n * 0.15))),
-        "taiwanese": min(len(buckets["taiwanese"]), round(target_n * 0.25)),
-        "long_text": min(len(buckets["long_text"]), round(target_n * 0.35)),
-        "hard_other": min(len(buckets["hard_other"]), round(target_n * 0.25)),
-    }
+            by_len[lb]["other"].append(r)
 
     selected: List[Dict[str, Any]] = []
-    taken: Dict[str, int] = {}
     leftovers: List[Dict[str, Any]] = []
+    taken_summary: Dict[str, int] = Counter()
 
-    for name in ("en_mixed", "taiwanese", "long_text", "hard_other"):
-        q = quotas[name]
-        selected.extend(buckets[name][:q])
-        taken[name] = q
-        leftovers.extend(buckets[name][q:])
+    for lb in ("<15", "15-29", ">=30"):
+        q = max(0, len_targets[lb])
+        sub = by_len[lb]
+        for arr in sub.values():
+            rng.shuffle(arr)
+
+        # Priority order inside each length bucket: en_mixed -> shop_noun -> taiwanese -> other
+        # Reserve up to 35% for shop_noun, 25% for taiwanese, all en_mixed (up to 15%), rest other
+        picks: List[Dict[str, Any]] = []
+        sub_quotas = [
+            ("en_mixed", min(len(sub["en_mixed"]), max(1, round(q * 0.15)) if sub["en_mixed"] else 0)),
+            ("shop_noun", min(len(sub["shop_noun"]), round(q * 0.35))),
+            ("taiwanese", min(len(sub["taiwanese"]), round(q * 0.25))),
+        ]
+        used_per_sub: Dict[str, int] = {}
+        for name, sq in sub_quotas:
+            picks.extend(sub[name][:sq])
+            used_per_sub[name] = sq
+            taken_summary[name] += sq
+
+        # Fill remaining slots in this length bucket from `other`, then remaining hard sub-buckets
+        rem_pool = list(sub["other"])
+        for name in ("shop_noun", "taiwanese", "en_mixed"):
+            rem_pool.extend(sub[name][used_per_sub[name] :])
+        rng.shuffle(rem_pool)
+
+        need_here = max(0, q - len(picks))
+        picks.extend(rem_pool[:need_here])
+        leftovers.extend(rem_pool[need_here:])
+
+        selected.extend(picks)
+        taken_summary[f"len_{lb}"] = len(picks)
 
     if len(selected) < target_n and leftovers:
         rng.shuffle(leftovers)
         need = target_n - len(selected)
         selected.extend(leftovers[:need])
-        taken["backfill"] = min(need, len(leftovers))
+        taken_summary["backfill"] = min(need, len(leftovers))
     elif len(selected) > target_n:
         rng.shuffle(selected)
         selected = selected[:target_n]
 
-    return selected, taken
+    return selected, dict(taken_summary)
 
 
 def normalize_generate(user_text: str, asst_text: str) -> Optional[Tuple[str, str, str]]:
@@ -647,7 +694,7 @@ def clean_dataset(
         if len(by_task["detect_neg"]) > target_neg:
             stats["downsampled_neg_excess"] = len(by_task["detect_neg"]) - target_neg
             by_task["detect_neg"], neg_sampling_info = stratified_downsample_neg(
-                by_task["detect_neg"], target_neg, rng
+                by_task["detect_neg"], target_neg, rng, pos_rows=by_task["detect_pos"]
             )
 
     train_rows: List[Dict[str, Any]] = []

@@ -149,9 +149,13 @@ class TestRewardsAndInference(unittest.TestCase):
         self.assertFalse(out["result"]["is_pun"])
         self.assertEqual(out["result"]["pun_phrase"], "")
 
-        # RLVR must heavily penalize self-identical hallucination
+        # RLVR must heavily penalize self-identical hallucination in both detect and generate
         r = phonetic_accuracy_reward_fn([hallucinated], task_type=["detect_neg"])
         self.assertEqual(r[0], -1.5)
+
+        self_gen = "讀音拆解：鹽酥雞(yan su ji) -> 同音／近音替換詞：鹽酥雞(yan su ji)\n笑話：夜市鹽酥雞很香，大家排隊買鹽酥雞。"
+        r_gen = phonetic_accuracy_reward_fn([self_gen], task_type=["generate"])
+        self.assertEqual(r_gen[0], -2.0)
 
     def test_schema_multi_pun_and_controllable(self) -> None:
         single = SinglePunDetection(is_pun=True, pun_phrase="蛋定", original_phrase="淡定", phonetic_match="dan ding", explanation="同音")
